@@ -81,6 +81,11 @@ export class SyncConnection {
   }
 
   private connect(): void {
+    // Mark any previous socket as superseded so its close handler cannot
+    // schedule a second, parallel reconnect loop.
+    const previous = this.ws;
+    this.ws = null;
+    previous?.close();
     const ws = new WebSocket(wsUrl());
     this.ws = ws;
 

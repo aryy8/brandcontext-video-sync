@@ -36,6 +36,12 @@ export function ControllerPage() {
 
   const send = (command: ControllerCommand) => conn.send({ type: 'command', command });
 
+  const commitScrub = () => {
+    if (scrubMs == null) return;
+    send({ type: 'seek', positionMs: scrubMs });
+    setScrubMs(null);
+  };
+
   const openDisplay = () => window.open('/display', '_blank', 'noopener');
 
   const sortedDisplays = useMemo(
@@ -113,10 +119,8 @@ export function ControllerPage() {
             data-testid="seek-slider"
             aria-label="Seek position"
             onChange={(e) => setScrubMs(Number(e.target.value))}
-            onPointerUp={() => {
-              if (scrubMs != null) send({ type: 'seek', positionMs: scrubMs });
-              setScrubMs(null);
-            }}
+            onPointerUp={() => commitScrub()}
+            onPointerCancel={() => setScrubMs(null)}
             onKeyUp={(e) => {
               if (scrubMs != null && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
                 send({ type: 'seek', positionMs: scrubMs });
@@ -128,10 +132,7 @@ export function ControllerPage() {
             type="button"
             className="btn btn-small"
             disabled={scrubMs == null}
-            onClick={() => {
-              if (scrubMs != null) send({ type: 'seek', positionMs: scrubMs });
-              setScrubMs(null);
-            }}
+            onClick={commitScrub}
           >
             <SkipForward size={14} /> Seek to {formatTime(scrubMs ?? sliderValue)}
           </button>

@@ -1,4 +1,3 @@
-import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ControllerPage } from './pages/ControllerPage';
 import { DisplayPage } from './pages/DisplayPage';
@@ -12,4 +11,4 @@ function route() {
   return <HomePage />;
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode>{route()}</StrictMode>);
+createRoot(document.getElementById('root')!).render(route());
