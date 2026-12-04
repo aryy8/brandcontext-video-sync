@@ -5,6 +5,11 @@ real-time server that owns the authoritative playback state. Each Display
 measures its own drift from the expected position and corrects itself; the
 Controller shows every Display's reported state and drift.
 
+- Repository: https://github.com/aryy8/brandcontext-video-sync
+- Live app: https://brandcontext-video-sync-1007260632911.us-central1.run.app
+- Controller: https://brandcontext-video-sync-1007260632911.us-central1.run.app/controller
+- Display: https://brandcontext-video-sync-1007260632911.us-central1.run.app/display
+
 ![Controller](screenshots/controller.png)
 ![Display](screenshots/display.png)
 
