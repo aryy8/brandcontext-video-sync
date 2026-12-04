@@ -111,7 +111,7 @@ export class DisplayEngine {
       this.framePresentedAtMs = meta.expectedDisplayTime;
       v.requestVideoFrameCallback!(onFrame);
     };
-    this.frameHandle = v.requestVideoFrameCallback(onFrame);
+    v.requestVideoFrameCallback(onFrame);
   }
 
   /** Current media position in ms, extrapolated to "now" if playing. */
