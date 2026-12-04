@@ -100,9 +100,8 @@ wss.on('connection', (ws) => {
 });
 
 setInterval(() => {
-  hub.tick();
-  hub.broadcastDisplays();
-}, 500);
+  hub.heartbeat();
+}, 1000);
 
 server.listen(PORT, () => {
   console.log(`sync server listening on http://localhost:${PORT} (ws path /ws)`);

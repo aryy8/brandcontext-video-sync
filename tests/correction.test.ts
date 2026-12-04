@@ -12,7 +12,7 @@ describe('decideCorrection', () => {
   it('does nothing inside the dead zone', () => {
     expect(decideCorrection({ ...base, driftMs: 0 }).mode).toBe('none');
     expect(decideCorrection({ ...base, driftMs: -DEFAULT_CORRECTION.deadZoneMs }).mode).toBe('none');
-    expect(decideCorrection({ ...base, driftMs: 25 }).mode).toBe('none');
+    expect(decideCorrection({ ...base, driftMs: 15 }).mode).toBe('none');
   });
 
   it('speeds up a display that is behind (negative drift)', () => {
@@ -29,9 +29,13 @@ describe('decideCorrection', () => {
 
   it('scales the nudge with drift and caps it at maxRateAdjust', () => {
     const small = decideCorrection({ ...base, driftMs: -50 }).rateMultiplier - 1;
-    const large = decideCorrection({ ...base, driftMs: -250 }).rateMultiplier - 1;
+    const large = decideCorrection({ ...base, driftMs: -190 }).rateMultiplier - 1;
+    // Beyond the seek threshold but in cooldown: nudges at maximum strength.
+    const capped =
+      decideCorrection({ ...base, driftMs: -5000, lastSeekAtMs: 9500 }).rateMultiplier - 1;
     expect(large).toBeGreaterThan(small);
-    expect(large).toBeCloseTo(DEFAULT_CORRECTION.maxRateAdjust, 9);
+    expect(large).toBeLessThan(DEFAULT_CORRECTION.maxRateAdjust);
+    expect(capped).toBeCloseTo(DEFAULT_CORRECTION.maxRateAdjust, 9);
   });
 
   it('hard-seeks above the seek threshold', () => {

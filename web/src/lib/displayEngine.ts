@@ -39,6 +39,7 @@ export class DisplayEngine {
   private correctionCount = 0;
   private seekCount = 0;
   private autoplayBlocked = false;
+  private smoothedDriftMs: number | null = null;
   private lastEvent = '';
   private loopTimer: number | null = null;
   private reportTimer: number | null = null;
@@ -160,6 +161,7 @@ export class DisplayEngine {
     const state = this.conn.snapshot.state;
     if (!state || this.video.readyState < 1) return;
     this.appliedVersion = state.version;
+    this.smoothedDriftMs = null;
     const target = this.expectedNow(state);
     if (hard || Math.abs(this.positionMs() - target) > this.cfg.deadZoneMs) {
       this.seekTo(target);
@@ -178,6 +180,7 @@ export class DisplayEngine {
   }
 
   private setRate(rate: number): void {
+    rate = Math.max(this.cfg.minPlaybackRate, rate);
     if (Math.abs(this.video.playbackRate - rate) > 0.001) this.video.playbackRate = rate;
   }
 
@@ -206,7 +209,12 @@ export class DisplayEngine {
     this.matchPlayPause(state);
     if (v.readyState < 1 || v.seeking) return;
 
-    const drift = this.positionMs() - this.expectedNow(state);
+    const rawDrift = this.positionMs() - this.expectedNow(state);
+    this.smoothedDriftMs =
+      this.smoothedDriftMs == null
+        ? rawDrift
+        : this.smoothedDriftMs * (1 - this.cfg.smoothing) + rawDrift * this.cfg.smoothing;
+    const drift = this.smoothedDriftMs;
     const nowMs = performance.now();
     const decision = decideCorrection(
       {
@@ -221,6 +229,7 @@ export class DisplayEngine {
 
     if (decision.mode === 'seek') {
       this.seekTo(this.expectedNow(state));
+      this.smoothedDriftMs = null;
       this.lastSeekAtMs = nowMs;
       this.settleUntilMs = nowMs + this.cfg.settleMs;
       this.seekCount += 1;

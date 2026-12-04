@@ -18,16 +18,25 @@ export interface CorrectionConfig {
   seekCooldownMs: number;
   /** Extra grace after a new state version (play/seek/video change). */
   settleMs: number;
+  /**
+   * EMA factor for smoothing the measured drift before deciding. Smooths
+   * timer/seek jitter; kept high enough that the loop reacts within ~0.5 s.
+   */
+  smoothing: number;
+  /** Never set the video playbackRate below this while playing. */
+  minPlaybackRate: number;
 }
 
 export const DEFAULT_CORRECTION: CorrectionConfig = {
-  deadZoneMs: 30,
-  seekThresholdMs: 300,
+  deadZoneMs: 20,
+  seekThresholdMs: 200,
   // Proportional gain: fractional rate change per ms of drift outside the dead zone.
   rateGainPerMs: 0.0005,
-  maxRateAdjust: 0.1,
+  maxRateAdjust: 0.15,
   seekCooldownMs: 2000,
   settleMs: 500,
+  smoothing: 0.5,
+  minPlaybackRate: 0.25,
 };
 
 export interface CorrectionInput {

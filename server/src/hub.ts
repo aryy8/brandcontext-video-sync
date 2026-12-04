@@ -128,6 +128,19 @@ export class Hub {
 
   private dispatch(client: Client, msg: ClientMessage): void {
     switch (msg.type) {
+      case 'hello':
+        // A client re-sends hello when it thinks its socket is gone. Reply
+        // with the full snapshot so it converges even if it missed updates.
+        this.send(client, {
+          type: 'welcome',
+          clientId: client.id,
+          role: client.role,
+          state: this.state,
+          serverTime: this.now(),
+          videos: VIDEOS,
+          sim: client.sim,
+        });
+        break;
       case 'time_sync':
         this.send(client, { type: 'time_sync_reply', t0: msg.t0, serverTime: this.now() });
         break;
@@ -178,6 +191,17 @@ export class Hub {
       this.broadcastState();
     }
     this.tick();
+    this.broadcastDisplays();
+  }
+
+  /**
+   * Periodic maintenance: auto-pause at end of media, re-send the
+   * authoritative state (so a client that missed or lost an update
+   * converges), refresh controller views.
+   */
+  heartbeat(): void {
+    this.tick();
+    this.broadcastState();
     this.broadcastDisplays();
   }
 

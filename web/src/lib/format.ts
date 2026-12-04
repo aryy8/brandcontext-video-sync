@@ -17,7 +17,7 @@ export function formatDrift(ms: number | null | undefined): string {
 export function driftLevel(ms: number | null | undefined): 'ok' | 'warn' | 'bad' | 'none' {
   if (ms == null || !Number.isFinite(ms)) return 'none';
   const a = Math.abs(ms);
-  if (a <= 40) return 'ok';
-  if (a <= 300) return 'warn';
+  if (a <= 20) return 'ok';
+  if (a <= 200) return 'warn';
   return 'bad';
 }

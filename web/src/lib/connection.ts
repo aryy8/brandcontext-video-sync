@@ -17,6 +17,10 @@ export interface ConnectionSnapshot {
 
 type Listener = () => void;
 
+const HELLO_RETRY_MS = 2500;
+const STALE_SOCKET_MS = 6000;
+const CONNECT_TIMEOUT_MS = 8000;
+
 function wsUrl(): string {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.host}/ws`;
@@ -36,6 +40,8 @@ export class SyncConnection {
   private reconnectDelay = 500;
   private syncTimer: number | null = null;
   private burstLeft = 0;
+  private lastInboundAt = Date.now();
+  private watchdogTimer: number | null = null;
   private requestedId: string | null;
 
   snapshot: ConnectionSnapshot = {
@@ -88,6 +94,9 @@ export class SyncConnection {
     previous?.close();
     const ws = new WebSocket(wsUrl());
     this.ws = ws;
+    this.lastInboundAt = Date.now();
+    this.clock.reset();
+    this.startWatchdog();
 
     ws.onopen = () => {
       this.reconnectDelay = 500;
@@ -95,6 +104,8 @@ export class SyncConnection {
     };
 
     ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
+      this.lastInboundAt = Date.now();
       let msg: ServerMessage;
       try {
         msg = JSON.parse(event.data as string) as ServerMessage;
@@ -108,6 +119,7 @@ export class SyncConnection {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.stopClockSync();
+      this.ws = null;
       this.update({ connection: 'disconnected' });
       setTimeout(() => this.connect(), this.reconnectDelay);
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 5000);
@@ -119,7 +131,6 @@ export class SyncConnection {
       case 'welcome': {
         // Remember the assigned id so a reconnect keeps the same identity.
         this.requestedId = msg.clientId;
-        this.clock.reset();
         this.acceptState(msg.state);
         this.update({
           connection: 'connected',
@@ -152,6 +163,32 @@ export class SyncConnection {
     // A reconnecting client may receive an older welcome after a newer state
     // if messages were reordered by jitter; versions make this safe.
     if (isNewerState(state, this.snapshot.state)) this.update({ state });
+  }
+
+  /**
+   * Half-open sockets: if the network drops silently (laptop sleep, Wi-Fi
+   * change), the browser may not fire `close` for a long time. The server
+   * sends a state heartbeat every second, so if nothing arrives for
+   * STALE_SOCKET_MS we assume the socket is dead, close it and reconnect.
+   * We also re-send hello on the same socket after HELLO_RETRY_MS without
+   * traffic, which makes the server reply with a fresh snapshot.
+   */
+  private startWatchdog(): void {
+    if (this.watchdogTimer != null) return;
+    this.watchdogTimer = window.setInterval(() => {
+      const ws = this.ws;
+      if (!ws) return;
+      const silent = Date.now() - this.lastInboundAt;
+      if (ws.readyState === WebSocket.OPEN) {
+        if (silent > STALE_SOCKET_MS) {
+          ws.close();
+        } else if (silent > HELLO_RETRY_MS) {
+          this.send({ type: 'hello', role: this.role, clientId: this.requestedId ?? undefined });
+        }
+      } else if (ws.readyState === WebSocket.CONNECTING && silent > CONNECT_TIMEOUT_MS) {
+        ws.close();
+      }
+    }, 1000);
   }
 
   private startClockSync(): void {
