@@ -1,0 +1,169 @@
+import { ClockSync, computeSample } from '../../../shared/clock';
+import { isNewerState } from '../../../shared/playback';
+import type { ClientMessage, NetworkSim, PlaybackState, ServerMessage } from '../../../shared/protocol';
+import type { VideoInfo } from '../../../shared/videos';
+
+export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
+
+export interface ConnectionSnapshot {
+  connection: ConnectionState;
+  clientId: string | null;
+  state: PlaybackState | null;
+  videos: VideoInfo[];
+  sim: NetworkSim | null;
+  clockOffsetMs: number;
+  clockUncertaintyMs: number;
+}
+
+type Listener = () => void;
+
+function wsUrl(): string {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${location.host}/ws`;
+}
+
+/**
+ * WebSocket connection shared by the controller and display pages.
+ * Handles hello, reconnection with backoff, NTP-style clock sync and
+ * stale/out-of-order state rejection (by state version).
+ */
+export class SyncConnection {
+  readonly role: 'controller' | 'display';
+  readonly clock = new ClockSync();
+  private ws: WebSocket | null = null;
+  private listeners = new Set<Listener>();
+  private messageHandlers = new Set<(msg: ServerMessage) => void>();
+  private reconnectDelay = 500;
+  private syncTimer: number | null = null;
+  private burstLeft = 0;
+  private requestedId: string | null;
+
+  snapshot: ConnectionSnapshot = {
+    connection: 'connecting',
+    clientId: null,
+    state: null,
+    videos: [],
+    sim: null,
+    clockOffsetMs: 0,
+    clockUncertaintyMs: 0,
+  };
+
+  constructor(role: 'controller' | 'display', requestedId?: string | null) {
+    this.role = role;
+    this.requestedId = requestedId ?? null;
+    this.connect();
+  }
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): ConnectionSnapshot => this.snapshot;
+
+  onMessage(handler: (msg: ServerMessage) => void): () => void {
+    this.messageHandlers.add(handler);
+    return () => this.messageHandlers.delete(handler);
+  }
+
+  /** Estimated current server time. */
+  serverNow(): number {
+    return this.clock.toServerTime(Date.now());
+  }
+
+  send(msg: ClientMessage): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  private update(patch: Partial<ConnectionSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...patch };
+    for (const l of this.listeners) l();
+  }
+
+  private connect(): void {
+    const ws = new WebSocket(wsUrl());
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.reconnectDelay = 500;
+      this.send({ type: 'hello', role: this.role, clientId: this.requestedId ?? undefined });
+    };
+
+    ws.onmessage = (event) => {
+      let msg: ServerMessage;
+      try {
+        msg = JSON.parse(event.data as string) as ServerMessage;
+      } catch {
+        return;
+      }
+      this.handle(msg);
+      for (const h of this.messageHandlers) h(msg);
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.stopClockSync();
+      this.update({ connection: 'disconnected' });
+      setTimeout(() => this.connect(), this.reconnectDelay);
+      this.reconnectDelay = Math.min(this.reconnectDelay * 2, 5000);
+    };
+  }
+
+  private handle(msg: ServerMessage): void {
+    switch (msg.type) {
+      case 'welcome': {
+        // Remember the assigned id so a reconnect keeps the same identity.
+        this.requestedId = msg.clientId;
+        this.clock.reset();
+        this.acceptState(msg.state);
+        this.update({
+          connection: 'connected',
+          clientId: msg.clientId,
+          videos: msg.videos,
+          sim: msg.sim,
+        });
+        this.startClockSync();
+        break;
+      }
+      case 'time_sync_reply': {
+        const t3 = Date.now();
+        this.clock.addSample(computeSample(msg.t0, msg.serverTime, t3));
+        this.update({
+          clockOffsetMs: this.clock.offsetMs,
+          clockUncertaintyMs: this.clock.uncertaintyMs,
+        });
+        break;
+      }
+      case 'state':
+        this.acceptState(msg.state);
+        break;
+      case 'sim':
+        this.update({ sim: msg.sim });
+        break;
+    }
+  }
+
+  private acceptState(state: PlaybackState): void {
+    // A reconnecting client may receive an older welcome after a newer state
+    // if messages were reordered by jitter; versions make this safe.
+    if (isNewerState(state, this.snapshot.state)) this.update({ state });
+  }
+
+  private startClockSync(): void {
+    this.stopClockSync();
+    // Burst of probes right after connecting, then one every 2 s.
+    this.burstLeft = 8;
+    const probe = () => {
+      this.send({ type: 'time_sync', t0: Date.now() });
+      const delay = this.burstLeft > 0 ? 150 : 2000;
+      this.burstLeft -= 1;
+      this.syncTimer = window.setTimeout(probe, delay);
+    };
+    probe();
+  }
+
+  private stopClockSync(): void {
+    if (this.syncTimer != null) window.clearTimeout(this.syncTimer);
+    this.syncTimer = null;
+  }
+}
