@@ -109,6 +109,6 @@ setInterval(() => {
 
 setInterval(() => hub.checkHeartbeats(), 5000);
 
-server.listen(PORT, () => {
-  console.log(`sync server listening on http://localhost:${PORT} (ws path /ws)`);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`sync server listening on http://0.0.0.0:${PORT} (ws path /ws)`);
 });
