@@ -23,9 +23,8 @@ export interface DisplayDebug {
  * Drives one <video> element from the authoritative server state and applies
  * drift correction locally.
  *
- * Media time source: requestVideoFrameCallback gives the mediaTime of the
- * frame currently on screen together with the time it was presented, which is
- * more precise than reading currentTime on a timer. Falls back to currentTime.
+ * The media position is read from video.currentTime (the element's media
+ * clock). See positionMs() for why requestVideoFrameCallback was not used.
  */
 export class DisplayEngine {
   private video: HTMLVideoElement;
@@ -34,8 +33,6 @@ export class DisplayEngine {
 
   private appliedVersion = -1;
   private loadedVideoId: string | null = null;
-  private frameMediaTimeMs: number | null = null;
-  private framePresentedAtMs: number | null = null; // performance.now() timeline
   private lastSeekAtMs: number | null = null;
   private settleUntilMs = 0;
   private correction: CorrectionMode = 'none';
@@ -64,7 +61,6 @@ export class DisplayEngine {
         this.publish();
       });
     }
-    this.startFrameTracking();
   }
 
   subscribe = (l: () => void) => {
@@ -101,32 +97,15 @@ export class DisplayEngine {
 
   // ---------- media time ----------
 
-  private startFrameTracking(): void {
-    const v = this.video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number; expectedDisplayTime: number }) => void) => number;
-    };
-    if (typeof v.requestVideoFrameCallback !== 'function') return;
-    const onFrame = (_now: number, meta: { mediaTime: number; expectedDisplayTime: number }) => {
-      this.frameMediaTimeMs = meta.mediaTime * 1000;
-      this.framePresentedAtMs = meta.expectedDisplayTime;
-      v.requestVideoFrameCallback!(onFrame);
-    };
-    v.requestVideoFrameCallback(onFrame);
-  }
-
-  /** Current media position in ms, extrapolated to "now" if playing. */
+  /**
+   * Current media position in ms, from the element's media clock.
+   *
+   * We also tried requestVideoFrameCallback (presented-frame mediaTime), but
+   * in headless Chrome it trailed currentTime by 20-55 ms, which showed up
+   * as phantom drift, so it was dropped.
+   */
   positionMs(): number {
-    const v = this.video;
-    if (
-      this.frameMediaTimeMs != null &&
-      this.framePresentedAtMs != null &&
-      !v.paused &&
-      !v.seeking
-    ) {
-      const age = performance.now() - this.framePresentedAtMs;
-      if (age >= 0 && age < 500) return this.frameMediaTimeMs + age * v.playbackRate;
-    }
-    return v.currentTime * 1000;
+    return this.video.currentTime * 1000;
   }
 
   status(): DisplayStatus {
@@ -168,7 +147,6 @@ export class DisplayEngine {
     const info = findVideo(videoId);
     if (!info) return;
     this.loadedVideoId = videoId;
-    this.frameMediaTimeMs = null;
     this.video.src = info.src;
     this.video.load();
     this.lastEvent = 'load ' + videoId;
@@ -197,7 +175,6 @@ export class DisplayEngine {
     const v = this.video;
     const duration = Number.isFinite(v.duration) ? v.duration * 1000 : Infinity;
     v.currentTime = Math.max(0, Math.min(positionMs, duration)) / 1000;
-    this.frameMediaTimeMs = null;
   }
 
   private setRate(rate: number): void {

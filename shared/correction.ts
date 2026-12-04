@@ -10,10 +10,10 @@ export interface CorrectionConfig {
   deadZoneMs: number;
   /** |drift| above this: hard seek instead of rate nudging. */
   seekThresholdMs: number;
-  /** Max fractional rate change while nudging (0.05 = +/-5%). */
+  /** Proportional gain: fractional rate change per ms of drift beyond the dead zone. */
+  rateGainPerMs: number;
+  /** Max fractional rate change while nudging (0.1 = +/-10%). */
   maxRateAdjust: number;
-  /** Drift magnitude that maps to the maximum rate adjustment. */
-  fullAdjustAtMs: number;
   /** Minimum time between two hard seeks on the same display. */
   seekCooldownMs: number;
   /** Extra grace after a new state version (play/seek/video change). */
@@ -21,10 +21,11 @@ export interface CorrectionConfig {
 }
 
 export const DEFAULT_CORRECTION: CorrectionConfig = {
-  deadZoneMs: 40,
+  deadZoneMs: 30,
   seekThresholdMs: 300,
-  maxRateAdjust: 0.05,
-  fullAdjustAtMs: 300,
+  // Proportional gain: fractional rate change per ms of drift outside the dead zone.
+  rateGainPerMs: 0.0005,
+  maxRateAdjust: 0.1,
   seekCooldownMs: 2000,
   settleMs: 500,
 };
@@ -69,9 +70,9 @@ export function decideCorrection(
   if (!input.sessionPlaying) return { mode: 'none', rateMultiplier: 1 };
 
   // Behind (drift < 0) => speed up; ahead => slow down.
-  const span = Math.max(1, cfg.fullAdjustAtMs - cfg.deadZoneMs);
-  const strength = Math.min(1, (abs - cfg.deadZoneMs) / span);
-  const adjust = cfg.maxRateAdjust * Math.max(strength, abs > cfg.seekThresholdMs ? 1 : 0);
+  // Proportional control measured from the edge of the dead zone, capped so
+  // the speed change stays imperceptible (+/-10% max).
+  const adjust = Math.min(cfg.maxRateAdjust, cfg.rateGainPerMs * (abs - cfg.deadZoneMs));
   const rateMultiplier = driftMs < 0 ? 1 + adjust : 1 - adjust;
   return { mode: 'rate', rateMultiplier };
 }

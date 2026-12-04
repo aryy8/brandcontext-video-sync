@@ -4,7 +4,8 @@
 import puppeteer from 'puppeteer-core';
 
 const BASE = process.argv[2] ?? 'http://localhost:5173';
-const CHROME = process.env.CHROME_PATH ?? '/usr/bin/google-chrome';
+const CHROME = process.env.CHROME_PATH ??
+  '/home/box/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await puppeteer.launch({
