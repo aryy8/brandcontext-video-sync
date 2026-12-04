@@ -1,0 +1,77 @@
+import type { CorrectionMode } from './protocol';
+
+/**
+ * Drift = reported position - expected position.
+ *   negative => display is BEHIND the session
+ *   positive => display is AHEAD of the session
+ */
+export interface CorrectionConfig {
+  /** |drift| at or below this: do nothing (dead zone). */
+  deadZoneMs: number;
+  /** |drift| above this: hard seek instead of rate nudging. */
+  seekThresholdMs: number;
+  /** Max fractional rate change while nudging (0.05 = +/-5%). */
+  maxRateAdjust: number;
+  /** Drift magnitude that maps to the maximum rate adjustment. */
+  fullAdjustAtMs: number;
+  /** Minimum time between two hard seeks on the same display. */
+  seekCooldownMs: number;
+  /** Extra grace after a new state version (play/seek/video change). */
+  settleMs: number;
+}
+
+export const DEFAULT_CORRECTION: CorrectionConfig = {
+  deadZoneMs: 40,
+  seekThresholdMs: 300,
+  maxRateAdjust: 0.05,
+  fullAdjustAtMs: 300,
+  seekCooldownMs: 2000,
+  settleMs: 500,
+};
+
+export interface CorrectionInput {
+  driftMs: number;
+  /** Session is playing (rate nudging only makes sense while playing). */
+  sessionPlaying: boolean;
+  /** Now, on the display's monotonic/local clock. */
+  nowMs: number;
+  lastSeekAtMs: number | null;
+  /** Local time before which corrections are suppressed (settling). */
+  settleUntilMs: number;
+}
+
+export interface CorrectionDecision {
+  mode: CorrectionMode;
+  /** Multiplier applied on top of the session rate (1 = no change). */
+  rateMultiplier: number;
+}
+
+export function decideCorrection(
+  input: CorrectionInput,
+  cfg: CorrectionConfig = DEFAULT_CORRECTION,
+): CorrectionDecision {
+  const { driftMs } = input;
+  const abs = Math.abs(driftMs);
+
+  if (!Number.isFinite(driftMs) || input.nowMs < input.settleUntilMs) {
+    return { mode: 'none', rateMultiplier: 1 };
+  }
+
+  if (abs > cfg.seekThresholdMs) {
+    const coolingDown =
+      input.lastSeekAtMs != null && input.nowMs - input.lastSeekAtMs < cfg.seekCooldownMs;
+    if (!coolingDown) return { mode: 'seek', rateMultiplier: 1 };
+    // Still far off but cooling down: nudge at max strength meanwhile.
+  } else if (abs <= cfg.deadZoneMs || !input.sessionPlaying) {
+    return { mode: 'none', rateMultiplier: 1 };
+  }
+
+  if (!input.sessionPlaying) return { mode: 'none', rateMultiplier: 1 };
+
+  // Behind (drift < 0) => speed up; ahead => slow down.
+  const span = Math.max(1, cfg.fullAdjustAtMs - cfg.deadZoneMs);
+  const strength = Math.min(1, (abs - cfg.deadZoneMs) / span);
+  const adjust = cfg.maxRateAdjust * Math.max(strength, abs > cfg.seekThresholdMs ? 1 : 0);
+  const rateMultiplier = driftMs < 0 ? 1 + adjust : 1 - adjust;
+  return { mode: 'rate', rateMultiplier };
+}
