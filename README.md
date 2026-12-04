@@ -178,9 +178,15 @@ rate nudge to close the gap (at 15% a 200 ms gap takes about 1.3 s).
 ### Handling imperfect networks
 
 - **Late / out-of-order state:** clients keep the state with the highest
-  `version` and ignore older ones.
+  `version` and ignore older ones. A same-version state is accepted only to
+  fill in the media `durationMs`, which the server learns from a display
+  after the last command (so the controller's seek slider and duration
+  update after a video change without a new command).
 - **Lost commands:** the controller attaches an id to each command and
-  re-sends it every 400 ms until the server acknowledges it. The server
+  re-sends it until the server acknowledges it. A 1 s watchdog checks for
+  unacknowledged commands and re-sends any that were sent more than 400 ms
+  ago, so retries happen about once a second. Pending commands are also
+  re-sent immediately after a reconnect. The server
   remembers recent ids per controller, so a retry is applied only once.
 - **Lost state updates:** the server re-sends the authoritative state to all
   clients every 1 s, so a client that missed an update converges within ~1 s.
@@ -198,7 +204,7 @@ rate nudge to close the gap (at 15% a 200 ms gap takes about 1.3 s).
 
 ## Verification
 
-Unit tests (`npm test`, 27 tests): expected-position math, command reducer
+Unit tests (`npm test`, 30 tests): expected-position math, command reducer
 (play/pause/seek/restart/select, end of media), version ordering, clock-offset
 formula and lowest-RTT selection, correction tiers, cooldown and settling.
 
@@ -213,12 +219,12 @@ Headless browser checks with 1 controller + 2 displays (production build,
 | Pause freezes both displays | pass |
 | Seek to 30 s on both, stays paused | pass (30.00 s / 30.00 s) |
 | Restart returns to start and keeps playing | pass |
-| Video change loads on both, paused at 0 | pass |
+| Video change loads on both, paused at 0, controller shows the new duration | pass |
 | Late joiner while playing catches up | pass (7 ms apart after 3 s) |
 | 150 ms latency + 0-300 ms jitter + 20% loss | pass, max abs(drift) 17 ms |
 | Pause/play still reach displays under that impairment | pass |
 | Dropped display socket: detected, reconnects, same id, resyncs | pass |
-| 150 ms stall on one display -> rate nudging | pass (-27 ms after 6 s) |
+| 150 ms stall on one display -> corrected (rate nudge, or a hard seek if the drift passes 200 ms) | pass (drift back to ~10-15 ms) |
 | 1.5 s stall on one display -> hard seek | pass (0 ms) |
 
 These numbers come from one machine with all tabs in one browser, so real
@@ -226,12 +232,18 @@ networks and devices will be noisier.
 
 ## Failure modes and limitations
 
-- **Headless full Chrome stalls media loads:** in `/usr/bin/google-chrome
-  --headless=new`, when two display tabs were created at the same moment, one
-  `<video>` stayed in `NETWORK_LOADING` with `readyState 0` forever; even a
-  new `<video>` element in that tab did not load. `chrome-headless-shell`
-  did not show this. I could not find the root cause; worth checking on real
-  browsers with several displays.
+- **Headless full Chrome stalls media loads:** in this machine's
+  `/usr/bin/google-chrome` 156 (headless), when three display tabs in the
+  same browser profile started loading the same video at the same moment,
+  two `<video>` elements stayed in `NETWORK_LOADING` with `readyState 0`,
+  with no media error. Things that did not help: reloading the page or the
+  `src`, `Cache-Control: no-store`, a WebM file, or Chrome flags for GPU /
+  video decoding. It did not happen when the tabs were in separate browser
+  contexts (separate profiles), when each tab's video
+  had finished loading before the next tab was opened, or in Playwright's `chrome-headless-shell`. So it looks
+  like a browser-side issue in that Chrome build, not in the app code, but
+  I could not confirm the root cause. Worth checking on real browsers with
+  several displays.
 - **Autoplay:** displays start muted so autoplay is allowed. The display
   shows an "Unmute" button; if a browser blocks playback, the status shows it.
 - **Clock sync assumes roughly symmetric delay.** Strongly asymmetric latency
@@ -244,7 +256,8 @@ networks and devices will be noisier.
 
 ## What is missing and next steps
 
-- Deploy it (one Node service) and test across real devices and networks.
+- Test across real devices and networks (it is deployed on Cloud Run, but
+  only tested from one machine so far).
 - Multiple independent sessions/rooms.
 - Server-side drift history / sparkline per display.
 - Audio sync checks between displays (currently muted by default).
