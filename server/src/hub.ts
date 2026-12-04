@@ -194,6 +194,7 @@ export class Hub {
     // Learn the media duration from the first display that knows it.
     if (
       this.state.durationMs == null &&
+      report.appliedVersion === this.state.version &&
       typeof report.durationMs === 'number' &&
       Number.isFinite(report.durationMs) &&
       report.durationMs > 0
