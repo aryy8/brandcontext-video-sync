@@ -94,3 +94,32 @@ export function pauseAtEnd(state: PlaybackState, now: number): PlaybackState {
 export function isNewerState(incoming: PlaybackState, current: PlaybackState | null): boolean {
   return current == null || incoming.version > current.version;
 }
+
+/**
+ * Merge an incoming state into the current one.
+ *
+ * - Newer version: take it.
+ * - Same version: the server may have learned the media duration after the
+ *   last command (duration is reported by displays and does not bump the
+ *   version). Take the duration from the incoming copy, otherwise a client
+ *   that already has this version would never learn the duration, and the
+ *   controller's seek slider would stay disabled after a video change.
+ * - Older version: ignore (late / out-of-order delivery).
+ *
+ * Returns the state to use, or null if nothing changed.
+ */
+export function mergeIncomingState(
+  incoming: PlaybackState,
+  current: PlaybackState | null,
+): PlaybackState | null {
+  if (current == null || incoming.version > current.version) return incoming;
+  if (
+    incoming.version === current.version &&
+    incoming.videoId === current.videoId &&
+    current.durationMs == null &&
+    incoming.durationMs != null
+  ) {
+    return { ...current, durationMs: incoming.durationMs };
+  }
+  return null;
+}

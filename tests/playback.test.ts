@@ -3,6 +3,7 @@ import {
   applyCommand,
   expectedPosition,
   isNewerState,
+  mergeIncomingState,
   pauseAtEnd,
   reachedEnd,
 } from '../shared/playback';
@@ -117,5 +118,28 @@ describe('isNewerState', () => {
     expect(isNewerState({ ...base, version: 5 }, current)).toBe(false);
     expect(isNewerState({ ...base, version: 4 }, current)).toBe(false);
     expect(isNewerState({ ...base, version: 1 }, null)).toBe(true);
+  });
+});
+
+
+describe('mergeIncomingState', () => {
+  it('takes a newer version and ignores an older one', () => {
+    const current = { ...base, version: 5 };
+    expect(mergeIncomingState({ ...base, version: 6 }, current)).toMatchObject({ version: 6 });
+    expect(mergeIncomingState({ ...base, version: 4 }, current)).toBeNull();
+    expect(mergeIncomingState({ ...base, version: 1 }, null)).toMatchObject({ version: 1 });
+  });
+
+  it('fills in the duration from a same-version update', () => {
+    const current = { ...base, version: 5, durationMs: null };
+    const merged = mergeIncomingState({ ...base, version: 5, durationMs: 60000 }, current);
+    expect(merged?.durationMs).toBe(60000);
+  });
+
+  it('does not overwrite a known duration or mix videos', () => {
+    const known = { ...base, version: 5, durationMs: 30000 };
+    expect(mergeIncomingState({ ...base, version: 5, durationMs: 60000 }, known)).toBeNull();
+    const other = { ...base, version: 5, durationMs: null, videoId: 'bbb' };
+    expect(mergeIncomingState({ ...base, version: 5, durationMs: 60000, videoId: 'sintel' }, other)).toBeNull();
   });
 });

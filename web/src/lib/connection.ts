@@ -1,5 +1,5 @@
 import { ClockSync, computeSample } from '../../../shared/clock';
-import { isNewerState } from '../../../shared/playback';
+import { mergeIncomingState } from '../../../shared/playback';
 import type {
   ClientMessage,
   ControllerCommand,
@@ -203,7 +203,8 @@ export class SyncConnection {
   private acceptState(state: PlaybackState): void {
     // A reconnecting client may receive an older welcome after a newer state
     // if messages were reordered by jitter; versions make this safe.
-    if (isNewerState(state, this.snapshot.state)) this.update({ state });
+    const merged = mergeIncomingState(state, this.snapshot.state);
+    if (merged) this.update({ state: merged });
   }
 
   /**
