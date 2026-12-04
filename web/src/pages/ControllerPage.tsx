@@ -7,6 +7,8 @@ import { driftLevel, formatDrift, formatTime } from '../lib/format';
 import { ConnectionPill } from '../components/StatusPill';
 import { NetworkSimPanel } from '../components/NetworkSimPanel';
 
+const SEEK_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+
 const STATUS_LABEL: Record<string, string> = {
   loading: 'loading',
   playing: 'playing',
@@ -122,10 +124,7 @@ export function ControllerPage() {
             onPointerUp={() => commitScrub()}
             onPointerCancel={() => setScrubMs(null)}
             onKeyUp={(e) => {
-              if (scrubMs != null && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
-                send({ type: 'seek', positionMs: scrubMs });
-                setScrubMs(null);
-              }
+              if (SEEK_KEYS.includes(e.key)) commitScrub();
             }}
           />
           <button

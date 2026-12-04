@@ -102,17 +102,31 @@ try {
   // Simulate a dropped WebSocket on one display (e.g. Wi-Fi blip) by closing
   // its socket from inside the page, and record when the page notices.
   const cutAt = Date.now();
+  // Record connection-state changes inside the page so a very short
+  // "disconnected" window (reconnect backoff starts at 500 ms) is not missed.
+  await d2.evaluate(() => {
+    window.__connLog = [];
+    const read = () => document.querySelector('[data-testid=connection-state]')?.textContent ?? '';
+    window.__connLog.push(read());
+    new MutationObserver(() => {
+      const s = read();
+      if (window.__connLog.at(-1) !== s) window.__connLog.push(s);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   await d2.evaluate(() => window.__syncConnection.simulateDrop());
   let noticedAfterMs = null;
   let offlineState = '';
+  let connLog = [];
   for (let i = 0; i < 30; i++) {
     await sleep(500);
+    connLog = await d2.evaluate(() => window.__connLog);
     offlineState = await d2.$eval('[data-testid=connection-state]', (el) => el.textContent);
-    if (offlineState.includes('disconnected')) {
+    if (connLog.some((s) => s.includes('disconnected'))) {
       noticedAfterMs = Date.now() - cutAt;
       break;
     }
   }
+  console.log('   connection states seen by display:', JSON.stringify(connLog));
   let onlineState = '';
   for (let i = 0; i < 20; i++) {
     await sleep(500);
@@ -123,7 +137,7 @@ try {
   const idAfter = await d2.$eval('[data-testid=client-id]', (el) => el.textContent);
   r = await rows(controller);
   console.log('   after reconnect:', fmt(r));
-  check('display notices lost connection', noticedAfterMs != null, noticedAfterMs != null ? `after ${(noticedAfterMs / 1000).toFixed(1)} s` : `state=${offlineState}`);
+  check('display notices lost connection', noticedAfterMs != null, noticedAfterMs != null ? `within ${(noticedAfterMs / 1000).toFixed(1)} s` : `state=${offlineState}`);
   check('display reconnects', onlineState.includes('connected') && !onlineState.includes('disconnected'), `state=${onlineState}`);
   check('display keeps its client id after reconnect', idBefore === idAfter, `${idBefore} -> ${idAfter}`);
   t1 = await videoTime(d1);

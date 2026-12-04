@@ -9,3 +9,8 @@ declare global {
     __syncConnection: { simulateDrop(): void };
   }
 }
+declare global {
+  interface Window {
+    __connLog: string[];
+  }
+}

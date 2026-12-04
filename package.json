@@ -11,7 +11,8 @@
     "start": "NODE_ENV=production tsx server/src/index.ts",
     "test": "vitest run",
     "e2e": "node scripts/e2e.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "e2e:network": "node scripts/e2e-network.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.87.0",
