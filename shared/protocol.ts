@@ -73,7 +73,7 @@ export type ControllerCommand =
 export type ClientMessage =
   | { type: 'hello'; role: 'controller' | 'display'; clientId?: string }
   | { type: 'time_sync'; t0: number }
-  | { type: 'command'; command: ControllerCommand }
+  | { type: 'command'; id: string; command: ControllerCommand }
   | { type: 'report'; report: DisplayReport }
   | { type: 'set_sim'; target: string; sim: NetworkSim };
 
@@ -91,4 +91,5 @@ export type ServerMessage =
   | { type: 'state'; state: PlaybackState; serverTime: number }
   | { type: 'displays'; displays: DisplayInfo[]; expectedPositionMs: number; serverTime: number }
   | { type: 'sim'; sim: NetworkSim }
+  | { type: 'command_ack'; id: string; version: number }
   | { type: 'error'; message: string };

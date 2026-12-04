@@ -34,7 +34,7 @@ export function ControllerPage() {
   const duration = state?.durationMs ?? null;
   const sliderValue = scrubMs ?? Math.min(expected, duration ?? expected);
 
-  const send = (command: ControllerCommand) => conn.send({ type: 'command', command });
+  const send = (command: ControllerCommand) => conn.sendCommand(command);
 
   const commitScrub = () => {
     if (scrubMs == null) return;

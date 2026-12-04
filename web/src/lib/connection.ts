@@ -1,6 +1,12 @@
 import { ClockSync, computeSample } from '../../../shared/clock';
 import { isNewerState } from '../../../shared/playback';
-import type { ClientMessage, NetworkSim, PlaybackState, ServerMessage } from '../../../shared/protocol';
+import type {
+  ClientMessage,
+  ControllerCommand,
+  NetworkSim,
+  PlaybackState,
+  ServerMessage,
+} from '../../../shared/protocol';
 import type { VideoInfo } from '../../../shared/videos';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
@@ -17,6 +23,7 @@ export interface ConnectionSnapshot {
 
 type Listener = () => void;
 
+const COMMAND_RETRY_MS = 400;
 const HELLO_RETRY_MS = 2500;
 const STALE_SOCKET_MS = 6000;
 const CONNECT_TIMEOUT_MS = 8000;
@@ -42,6 +49,8 @@ export class SyncConnection {
   private burstLeft = 0;
   private lastInboundAt = Date.now();
   private watchdogTimer: number | null = null;
+  private pendingCommands = new Map<string, { command: ControllerCommand; sentAt: number; attempts: number }>();
+  private commandCounter = 0;
   private requestedId: string | null;
 
   snapshot: ConnectionSnapshot = {
@@ -70,6 +79,34 @@ export class SyncConnection {
   onMessage(handler: (msg: ServerMessage) => void): () => void {
     this.messageHandlers.add(handler);
     return () => this.messageHandlers.delete(handler);
+  }
+
+  /**
+   * Send a controller command reliably: it is re-sent every
+   * COMMAND_RETRY_MS until the server acknowledges it. The server
+   * de-duplicates by command id, so retries never apply twice.
+   */
+  sendCommand(command: ControllerCommand): void {
+    this.commandCounter += 1;
+    const id = `${this.snapshot.clientId ?? 'c'}-${Date.now().toString(36)}-${this.commandCounter}`;
+    this.pendingCommands.set(id, { command, sentAt: 0, attempts: 0 });
+    this.flushCommands(true);
+  }
+
+  private flushCommands(force = false): void {
+    const now = Date.now();
+    for (const [id, pending] of this.pendingCommands) {
+      if (force || now - pending.sentAt >= COMMAND_RETRY_MS) {
+        pending.sentAt = now;
+        pending.attempts += 1;
+        this.send({ type: 'command', id, command: pending.command });
+      }
+    }
+  }
+
+  /** Debug helper: close the socket as if the network dropped it. */
+  simulateDrop(): void {
+    this.ws?.close();
   }
 
   /** Estimated current server time. */
@@ -139,6 +176,7 @@ export class SyncConnection {
           sim: msg.sim,
         });
         this.startClockSync();
+        this.flushCommands(true);
         break;
       }
       case 'time_sync_reply': {
@@ -155,6 +193,9 @@ export class SyncConnection {
         break;
       case 'sim':
         this.update({ sim: msg.sim });
+        break;
+      case 'command_ack':
+        this.pendingCommands.delete(msg.id);
         break;
     }
   }
@@ -178,6 +219,7 @@ export class SyncConnection {
     this.watchdogTimer = window.setInterval(() => {
       const ws = this.ws;
       if (!ws) return;
+      this.flushCommands();
       const silent = Date.now() - this.lastInboundAt;
       if (ws.readyState === WebSocket.OPEN) {
         if (silent > STALE_SOCKET_MS) {

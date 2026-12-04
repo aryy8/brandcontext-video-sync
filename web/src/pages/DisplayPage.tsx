@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Timer, Volume2, VolumeX } from 'lucide-react';
 import { DisplayEngine } from '../lib/displayEngine';
+import type { SyncConnection } from '../lib/connection';
 import { useConnection, useTicker } from '../lib/hooks';
 import { driftLevel, formatDrift, formatTime } from '../lib/format';
 import { ConnectionPill } from '../components/StatusPill';
@@ -16,6 +17,10 @@ export function DisplayPage() {
     const e = new DisplayEngine(videoRef.current, conn);
     e.start();
     setEngine(e);
+    // Exposed for debugging from the browser console: __displayEngine.simulateStall(1500)
+    const w = window as unknown as { __displayEngine?: DisplayEngine; __syncConnection?: SyncConnection };
+    w.__displayEngine = e;
+    w.__syncConnection = conn;
     return () => e.stop();
   }, [conn]);
 
@@ -91,7 +96,19 @@ export function DisplayPage() {
               : 'off'}
           </span>
         </div>
-        <div className="debug-item">
+        <div className="debug-item debug-actions">
+          <button
+            type="button"
+            className="btn btn-small"
+            data-testid="stall-1s"
+            onClick={() => {
+              const stall = Number(new URLSearchParams(location.search).get('stall'));
+              engine?.simulateStall(Number.isFinite(stall) && stall > 0 ? stall : 1000);
+            }}
+            title="Freeze this display for 1 second to test drift correction"
+          >
+            <Timer size={14} /> Simulate stall
+          </button>
           <button
             type="button"
             className="btn btn-small"

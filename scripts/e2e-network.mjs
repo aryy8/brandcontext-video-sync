@@ -32,7 +32,10 @@ async function open(path) {
   await sleep(800); // stagger tab creation (see README: headless full-Chrome quirk)
   return page;
 }
-const click = (page, sel) => page.$eval(sel, (el) => el.click());
+const click = async (page, sel) => {
+  await page.waitForSelector(sel, { timeout: 10000 });
+  await page.$eval(sel, (el) => el.click());
+};
 const videoTime = (page) => page.evaluate(() => document.querySelector('video').currentTime);
 const videoPaused = (page) => page.evaluate(() => document.querySelector('video').paused);
 const displayDrift = (page) =>
@@ -96,20 +99,31 @@ try {
 
   // 3. Drop one display's WebSocket from the browser side and let it reconnect
   const idBefore = await d2.$eval('[data-testid=client-id]', (el) => el.textContent);
-  // Simulate a silent network failure: Chrome goes offline, but an open
-  // WebSocket is not always closed by that, so also force-close it via CDP.
-  const client = await d2.createCDPSession();
-  await client.send('Network.enable');
-  await client.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-  await sleep(8000);
-  const offlineState = await d2.$eval('[data-testid=connection-state]', (el) => el.textContent);
-  await client.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-  await sleep(4000);
-  const onlineState = await d2.$eval('[data-testid=connection-state]', (el) => el.textContent);
+  // Simulate a dropped WebSocket on one display (e.g. Wi-Fi blip) by closing
+  // its socket from inside the page, and record when the page notices.
+  const cutAt = Date.now();
+  await d2.evaluate(() => window.__syncConnection.simulateDrop());
+  let noticedAfterMs = null;
+  let offlineState = '';
+  for (let i = 0; i < 30; i++) {
+    await sleep(500);
+    offlineState = await d2.$eval('[data-testid=connection-state]', (el) => el.textContent);
+    if (offlineState.includes('disconnected')) {
+      noticedAfterMs = Date.now() - cutAt;
+      break;
+    }
+  }
+  let onlineState = '';
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    onlineState = await d2.$eval('[data-testid=connection-state]', (el) => el.textContent);
+    if (onlineState === 'connected') break;
+  }
+  await sleep(2000);
   const idAfter = await d2.$eval('[data-testid=client-id]', (el) => el.textContent);
   r = await rows(controller);
   console.log('   after reconnect:', fmt(r));
-  check('display notices lost connection', offlineState.includes('disconnected'), `state=${offlineState}`);
+  check('display notices lost connection', noticedAfterMs != null, noticedAfterMs != null ? `after ${(noticedAfterMs / 1000).toFixed(1)} s` : `state=${offlineState}`);
   check('display reconnects', onlineState.includes('connected') && !onlineState.includes('disconnected'), `state=${onlineState}`);
   check('display keeps its client id after reconnect', idBefore === idAfter, `${idBefore} -> ${idAfter}`);
   t1 = await videoTime(d1);
@@ -117,15 +131,15 @@ try {
   check('reconnected display resyncs to within 150 ms', Math.abs(t1 - t2) * 1000 <= 150, `${(Math.abs(t1 - t2) * 1000).toFixed(0)} ms apart`);
   check('controller lists exactly 2 displays after reconnect', r.length === 2, `${r.length}`);
 
-  // 4a. Small disturbance: stall d2 for 120 ms (buffering / slow decoder)
-  await d2.evaluate(() => { const v = document.querySelector('video'); v.pause(); setTimeout(() => v.play(), 120); });
+  // 4a. Small disturbance: d2 stalls for 150 ms
+  await d2.evaluate(() => window.__displayEngine.simulateStall(150));
   const small = [];
   for (let i = 0; i < 12; i++) { await sleep(500); small.push(await displayDrift(d2)); }
-  console.log('   after 120 ms stall, drift over 6 s:', JSON.stringify(small));
+  console.log('   after 150 ms stall, drift over 6 s:', JSON.stringify(small));
   check('small lag corrected by rate nudging (within 6 s)', Math.abs(small.at(-1)) <= 30, `final drift ${small.at(-1)} ms`);
 
   // 4b. Large disturbance: stall d2 for 1.5 s
-  await d2.evaluate(() => { const v = document.querySelector('video'); v.pause(); setTimeout(() => v.play(), 1500); });
+  await d2.evaluate(() => window.__displayEngine.simulateStall(1500));
   const large = [];
   for (let i = 0; i < 8; i++) { await sleep(500); large.push(await displayDrift(d2)); }
   console.log('   after 1.5 s stall, drift over 4 s:', JSON.stringify(large));

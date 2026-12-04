@@ -26,6 +26,9 @@ export interface DisplayDebug {
  * The media position is read from video.currentTime (the element's media
  * clock). See positionMs() for why requestVideoFrameCallback was not used.
  */
+const MAX_SEEK_COMPENSATION_MS = 250;
+const MIN_SEEK_COMPENSATION_MS = 80;
+
 export class DisplayEngine {
   private video: HTMLVideoElement;
   private conn: SyncConnection;
@@ -40,6 +43,10 @@ export class DisplayEngine {
   private seekCount = 0;
   private autoplayBlocked = false;
   private smoothedDriftMs: number | null = null;
+  private debugStallUntilMs = 0;
+  /** Measured duration of recent seeks (EMA), used to aim seeks ahead. */
+  private seekLatencyEmaMs = 0;
+  private pendingSeekStartedAtMs: number | null = null;
   private lastEvent = '';
   private loopTimer: number | null = null;
   private reportTimer: number | null = null;
@@ -59,6 +66,11 @@ export class DisplayEngine {
       video.addEventListener(ev, () => {
         this.lastEvent = ev;
         if (ev === 'loadedmetadata') this.alignToState(true);
+        if (ev === 'seeked' && this.pendingSeekStartedAtMs != null) {
+          const took = performance.now() - this.pendingSeekStartedAtMs;
+          this.pendingSeekStartedAtMs = null;
+          if (took < 2000) this.seekLatencyEmaMs = this.seekLatencyEmaMs * 0.5 + took * 0.5;
+        }
         this.publish();
       });
     }
@@ -81,6 +93,19 @@ export class DisplayEngine {
     if (this.loopTimer != null) clearInterval(this.loopTimer);
     if (this.reportTimer != null) clearInterval(this.reportTimer);
     this.loopTimer = this.reportTimer = null;
+  }
+
+  /**
+   * Debug helper: freeze the video for `ms` to simulate a stall (slow disk,
+   * decoder hiccup, tab throttling) and watch the correction bring it back.
+   */
+  simulateStall(ms: number): void {
+    this.debugStallUntilMs = performance.now() + ms;
+    this.video.pause();
+  }
+
+  private stallActive(): boolean {
+    return performance.now() < this.debugStallUntilMs;
   }
 
   setMuted(muted: boolean): void {
@@ -115,7 +140,7 @@ export class DisplayEngine {
     if (v.readyState < 1 || this.loadedVideoId == null) return 'loading';
     if (v.seeking || v.readyState < 3) return 'buffering';
     if (v.ended) return 'ended';
-    if (this.autoplayBlocked) return 'paused';
+    if (this.autoplayBlocked || this.stallActive()) return 'buffering';
     return v.paused ? 'paused' : 'playing';
   }
 
@@ -164,7 +189,7 @@ export class DisplayEngine {
     this.smoothedDriftMs = null;
     const target = this.expectedNow(state);
     if (hard || Math.abs(this.positionMs() - target) > this.cfg.deadZoneMs) {
-      this.seekTo(target);
+      this.seekTo(target, state);
     }
     this.setRate(state.rate);
     this.correction = 'none';
@@ -173,10 +198,23 @@ export class DisplayEngine {
     this.publish();
   }
 
-  private seekTo(positionMs: number): void {
+  /**
+   * Seek to a position. While playing, the target is moved forward by the
+   * time the seek itself usually takes to complete (measured EMA), because
+   * the session keeps advancing while the element is seeking.
+   */
+  private seekTo(positionMs: number, state?: PlaybackState): void {
     const v = this.video;
+    const playing = state ? state.playing : !v.paused;
+    let target = positionMs;
+    if (playing) {
+      target +=
+        Math.min(MAX_SEEK_COMPENSATION_MS, Math.max(MIN_SEEK_COMPENSATION_MS, this.seekLatencyEmaMs)) *
+        (state?.rate ?? 1);
+      this.pendingSeekStartedAtMs = performance.now();
+    }
     const duration = Number.isFinite(v.duration) ? v.duration * 1000 : Infinity;
-    v.currentTime = Math.max(0, Math.min(positionMs, duration)) / 1000;
+    v.currentTime = Math.max(0, Math.min(target, duration)) / 1000;
   }
 
   private setRate(rate: number): void {
@@ -187,6 +225,7 @@ export class DisplayEngine {
   private matchPlayPause(state: PlaybackState): void {
     const v = this.video;
     const atEnd = state.durationMs != null && this.expectedNow(state) >= state.durationMs;
+    if (this.stallActive()) return;
     if (state.playing && !atEnd) {
       if (v.paused) {
         v.play().then(
@@ -207,7 +246,7 @@ export class DisplayEngine {
   private correctDrift(state: PlaybackState): void {
     const v = this.video;
     this.matchPlayPause(state);
-    if (v.readyState < 1 || v.seeking) return;
+    if (v.readyState < 1 || v.seeking || this.stallActive()) return;
 
     const rawDrift = this.positionMs() - this.expectedNow(state);
     this.smoothedDriftMs =
@@ -228,7 +267,7 @@ export class DisplayEngine {
     );
 
     if (decision.mode === 'seek') {
-      this.seekTo(this.expectedNow(state));
+      this.seekTo(this.expectedNow(state), state);
       this.smoothedDriftMs = null;
       this.lastSeekAtMs = nowMs;
       this.settleUntilMs = nowMs + this.cfg.settleMs;

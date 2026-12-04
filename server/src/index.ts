@@ -95,6 +95,10 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws) => {
   ws.on('message', (data) => hub.handleMessage(ws, data.toString()));
+  ws.on('pong', () => {
+    const c = hub.getClient(ws);
+    if (c) c.alive = true;
+  });
   ws.on('close', () => hub.removeClient(ws));
   ws.on('error', () => hub.removeClient(ws));
 });
@@ -102,6 +106,8 @@ wss.on('connection', (ws) => {
 setInterval(() => {
   hub.heartbeat();
 }, 1000);
+
+setInterval(() => hub.checkHeartbeats(), 5000);
 
 server.listen(PORT, () => {
   console.log(`sync server listening on http://localhost:${PORT} (ws path /ws)`);

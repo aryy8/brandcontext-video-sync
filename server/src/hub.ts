@@ -24,6 +24,8 @@ interface Client {
   report: DisplayReport | null;
   reportReceivedAtMs: number | null;
   alive: boolean;
+  /** Recently applied command ids, so a retried command is applied once. */
+  seenCommandIds: string[];
 }
 
 export interface HubOptions {
@@ -76,6 +78,7 @@ export class Hub {
       report: null,
       reportReceivedAtMs: null,
       alive: true,
+      seenCommandIds: [],
     };
     this.clients.set(ws, client);
     this.send(client, {
@@ -144,10 +147,18 @@ export class Hub {
       case 'time_sync':
         this.send(client, { type: 'time_sync_reply', t0: msg.t0, serverTime: this.now() });
         break;
-      case 'command':
+      case 'command': {
         if (client.role !== 'controller') return;
-        this.applyControllerCommand(msg.command);
+        // Commands are retried by the controller until acknowledged, so the
+        // same id can arrive more than once. Apply it only the first time.
+        if (typeof msg.id === 'string' && !client.seenCommandIds.includes(msg.id)) {
+          client.seenCommandIds.push(msg.id);
+          if (client.seenCommandIds.length > 100) client.seenCommandIds.shift();
+          this.applyControllerCommand(msg.command);
+        }
+        this.send(client, { type: 'command_ack', id: msg.id, version: this.state.version });
         break;
+      }
       case 'report':
         if (client.role !== 'display') return;
         this.handleReport(client, msg.report);
@@ -268,6 +279,23 @@ export class Hub {
     simulateNetwork(client.sim, () => {
       if (client.ws.readyState === client.ws.OPEN) client.ws.send(payload);
     });
+  }
+
+  /** Drop sockets that did not answer the last ping (half-open connections). */
+  checkHeartbeats(): void {
+    for (const c of this.allClients()) {
+      if (!c.alive) {
+        c.ws.terminate();
+        this.removeClient(c.ws);
+        continue;
+      }
+      c.alive = false;
+      try {
+        c.ws.ping();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   allClients(): Client[] {
